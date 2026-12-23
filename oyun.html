@@ -1,0 +1,177 @@
+<!DOCTYPE html>
+<html lang="tr">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no, viewport-fit=cover" />
+  <title>Dokunmatik Kaçış</title>
+  <style>
+    * { box-sizing: border-box; -webkit-tap-highlight-color: transparent; }
+    html, body {
+      margin: 0;
+      padding: 0;
+      width: 100%;
+      height: 100dvh;
+      overflow: hidden;
+      background: #0f172a;
+      color: #f8fafc;
+      font-family: -apple-system, BlinkMacSystemFont, sans-serif;
+      touch-action: none;
+    }
+    canvas { display: block; width: 100%; height: 100%; }
+    .hud {
+      position: fixed;
+      top: calc(env(safe-area-inset-top) + 12px);
+      left: 16px;
+      right: 16px;
+      display: flex;
+      justify-content: space-between;
+      font-weight: 700;
+      font-size: 18px;
+      pointer-events: none;
+    }
+    .overlay {
+      position: fixed;
+      inset: 0;
+      display: flex;
+      flex-direction: column;
+      align-items: center;
+      justify-content: center;
+      background: rgba(15, 23, 42, 0.78);
+      gap: 14px;
+      text-align: center;
+      padding: 24px;
+    }
+    .hidden { display: none; }
+    button {
+      border: 0;
+      border-radius: 12px;
+      padding: 14px 28px;
+      font-size: 17px;
+      font-weight: 700;
+      background: #38bdf8;
+      color: #0f172a;
+    }
+  </style>
+</head>
+<body>
+  <div class="hud">
+    <div>Skor: <span id="score">0</span></div>
+    <div>En İyi: <span id="best">0</span></div>
+  </div>
+
+  <div id="overlay" class="overlay">
+    <h1 id="title" style="margin:0;">Dokunmatik Kaçış</h1>
+    <p style="margin:0;color:#cbd5e1;">Parmağını sağa sola sürükle, düşen bloklardan kaç.</p>
+    <button id="startBtn">Başla</button>
+  </div>
+
+  <canvas id="game"></canvas>
+
+  <script>
+    const canvas = document.getElementById("game");
+    const ctx = canvas.getContext("2d");
+    const scoreEl = document.getElementById("score");
+    const bestEl = document.getElementById("best");
+    const overlay = document.getElementById("overlay");
+    const titleEl = document.getElementById("title");
+    const startBtn = document.getElementById("startBtn");
+
+    let w = 0, h = 0, dpr = 1;
+    let running = false, score = 0, best = Number(localStorage.getItem("best_dodge") || 0);
+    let player = { x: 0, y: 0, r: 22, targetX: 0 };
+    let blocks = [], spawnTimer = 0, speed = 240, lastTime = 0;
+
+    bestEl.textContent = best;
+
+    function resize() {
+      dpr = Math.min(window.devicePixelRatio || 1, 2);
+      w = window.innerWidth;
+      h = window.innerHeight;
+      canvas.width = w * dpr;
+      canvas.height = h * dpr;
+      ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+      player.y = h - 110;
+      if (!player.x) { player.x = w / 2; player.targetX = w / 2; }
+    }
+    window.addEventListener("resize", resize);
+    resize();
+
+    function setTarget(clientX) {
+      player.targetX = Math.max(player.r + 8, Math.min(w - player.r - 8, clientX));
+    }
+    canvas.addEventListener("touchstart", e => { e.preventDefault(); setTarget(e.touches[0].clientX); }, { passive: false });
+    canvas.addEventListener("touchmove", e => { e.preventDefault(); setTarget(e.touches[0].clientX); }, { passive: false });
+    canvas.addEventListener("pointermove", e => { if (e.pointerType === "mouse" && e.buttons) setTarget(e.clientX); });
+
+    function startGame() {
+      blocks = [];
+      score = 0;
+      speed = 240;
+      spawnTimer = 0;
+      player.x = w / 2;
+      player.targetX = w / 2;
+      scoreEl.textContent = "0";
+      overlay.classList.add("hidden");
+      running = true;
+      lastTime = performance.now();
+      requestAnimationFrame(loop);
+    }
+    startBtn.addEventListener("click", startGame);
+
+    function loop(now) {
+      if (!running) return;
+      const dt = Math.min((now - lastTime) / 1000, 0.05);
+      lastTime = now;
+
+      player.x += (player.targetX - player.x) * Math.min(1, dt * 18);
+
+      spawnTimer -= dt;
+      if (spawnTimer <= 0) {
+        const size = 28 + Math.random() * 34;
+        blocks.push({ x: Math.random() * (w - size), y: -size, size, vy: speed * (0.85 + Math.random() * 0.45) });
+        spawnTimer = Math.max(0.24, 0.72 - score * 0.012);
+      }
+
+      speed += dt * 7;
+      score += dt * 10;
+      const intScore = Math.floor(score);
+      scoreEl.textContent = intScore;
+
+      ctx.clearRect(0, 0, w, h);
+
+      // Oyuncu
+      ctx.fillStyle = "#38bdf8";
+      ctx.beginPath();
+      ctx.arc(player.x, player.y, player.r, 0, Math.PI * 2);
+      ctx.fill();
+
+      // Bloklar ve çarpışma
+      ctx.fillStyle = "#f43f5e";
+      for (let i = blocks.length - 1; i >= 0; i--) {
+        const b = blocks[i];
+        b.y += b.vy * dt;
+        ctx.fillRect(b.x, b.y, b.size, b.size);
+
+        const closestX = Math.max(b.x, Math.min(player.x, b.x + b.size));
+        const closestY = Math.max(b.y, Math.min(player.y, b.y + b.size));
+        const dx = player.x - closestX;
+        const dy = player.y - closestY;
+        if (dx * dx + dy * dy < player.r * player.r) {
+          running = false;
+          if (intScore > best) {
+            best = intScore;
+            localStorage.setItem("best_dodge", String(best));
+            bestEl.textContent = best;
+          }
+          titleEl.textContent = `Oyun Bitti (${intScore})`;
+          startBtn.textContent = "Tekrar Oyna";
+          overlay.classList.remove("hidden");
+          return;
+        }
+        if (b.y > h + b.size) blocks.splice(i, 1);
+      }
+      requestAnimationFrame(loop);
+    }
+  </script>
+</body>
+</html>
